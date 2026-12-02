@@ -17,6 +17,9 @@ router.get('/stats', async (req, res, next) => {
       totalGeneratedDocs,
       totalEvidenceFiles,
       groupedStatuses,
+      groupedClientRoles,
+      groupedEvidenceCategories,
+      groupedDocumentTypes,
       recentCases,
     ] = await Promise.all([
       prisma.case.count({ where: caseWhere }),
@@ -34,6 +37,21 @@ router.get('/stats', async (req, res, next) => {
         where: caseWhere,
         _count: { status: true },
       }),
+      prisma.case.groupBy({
+        by: ['clientRole'],
+        where: caseWhere,
+        _count: { clientRole: true },
+      }),
+      prisma.uploadedEvidence.groupBy({
+        by: ['category'],
+        where: hasCaseScope ? { case: caseWhere } : undefined,
+        _count: { category: true },
+      }),
+      prisma.generatedDocument.groupBy({
+        by: ['templateType'],
+        where: hasCaseScope ? { case: caseWhere } : undefined,
+        _count: { templateType: true },
+      }),
       prisma.case.findMany({
         where: caseWhere,
         take: 5,
@@ -49,12 +67,30 @@ router.get('/stats', async (req, res, next) => {
       count: item._count.status,
     }));
 
+    const clientRoleBreakdown = groupedClientRoles.map((item) => ({
+      role: item.clientRole,
+      count: item._count.clientRole,
+    }));
+
+    const evidenceBreakdown = groupedEvidenceCategories.map((item) => ({
+      category: item.category,
+      count: item._count.category,
+    }));
+
+    const documentTypeBreakdown = groupedDocumentTypes.map((item) => ({
+      templateType: item.templateType,
+      count: item._count.templateType,
+    }));
+
     res.json({
       totalCases,
       totalClients,
       totalGeneratedDocs,
       totalEvidenceFiles,
       statusBreakdown,
+      clientRoleBreakdown,
+      evidenceBreakdown,
+      documentTypeBreakdown,
       recentCases,
     });
   } catch (err) {
