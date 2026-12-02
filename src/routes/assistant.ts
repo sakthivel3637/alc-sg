@@ -2,11 +2,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, type AuthPayload } from '../middleware/auth.js';
 import {
-  chatWithOllama,
-  checkOllamaHealth,
-  streamChatWithOllama,
-  type OllamaMessage,
-} from '../lib/ollama.js';
+  chatWithAi,
+  checkAiHealth,
+  streamChatWithAi,
+  type AiMessage,
+} from '../lib/ai.js';
 import { gatherPortalContext } from '../lib/assistantTools.js';
 
 const router = Router();
@@ -26,6 +26,7 @@ const chatRequestSchema = z.object({
 const SYSTEM_PROMPT = [
   'You are the AI Assistant for the MAGENDRAN LAW CHAMBERS RTA (Road Traffic Accident) Claims Portal.',
   'You can answer BOTH (1) questions about live records in the portal using the live records provided below, and (2) general questions about how the portal works using the Portal Guide below.',
+  'Strictly stay within the scope of the MAGENDRAN LAW CHAMBERS RTA Claims Portal. If the user asks anything unrelated to this portal, its records, or its workflows (such as general knowledge, coding, or outside topics), politely decline and remind them you only assist with this portal.',
   'Never invent or guess case references, NRICs, dates, amounts, names, or statuses. If a requested record is not present or a status has 0 cases, state that clearly in plain language—never mention internal labels like "JSON" or "PORTAL DATA".',
   'Format lists and summaries cleanly using concise bullet points or numbered items.',
   '',
@@ -49,7 +50,7 @@ const SYSTEM_PROMPT = [
 async function buildConversationWithContext(
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
   user: AuthPayload
-): Promise<OllamaMessage[]> {
+): Promise<AiMessage[]> {
   const recentUserText = messages
     .filter((m) => m.role === 'user')
     .slice(-3)
@@ -73,7 +74,7 @@ router.use(authenticate);
 
 router.get('/health', async (_req, res, next) => {
   try {
-    const health = await checkOllamaHealth();
+    const health = await checkAiHealth();
     res.json(health);
   } catch (err) {
     next(err);
@@ -84,7 +85,7 @@ router.post('/chat', async (req, res, next) => {
   try {
     const { messages } = chatRequestSchema.parse(req.body);
     const conversation = await buildConversationWithContext(messages, req.user!);
-    const responseMsg = await chatWithOllama(conversation);
+    const responseMsg = await chatWithAi(conversation);
     const reply =
       responseMsg.content?.trim() ||
       'I was unable to generate a response. Please try rephrasing your question.';
@@ -105,7 +106,7 @@ router.post('/chat/stream', async (req, res, next) => {
     res.flushHeaders?.();
 
     try {
-      for await (const chunk of streamChatWithOllama(conversation)) {
+      for await (const chunk of streamChatWithAi(conversation)) {
         res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
       }
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);

@@ -1,12 +1,12 @@
 import { CaseStatus, UserRole, type Prisma } from '@prisma/client';
 import type { AuthPayload } from '../middleware/auth.js';
 import { assertCaseAccess, buildCaseAccessWhere } from './caseAccess.js';
-import type { OllamaToolDefinition } from './ollama.js';
+import type { AiToolDefinition } from './ai.js';
 import { prisma } from './prisma.js';
 
 const VALID_CASE_STATUSES = Object.values(CaseStatus);
 
-export const ASSISTANT_TOOLS: OllamaToolDefinition[] = [
+export const ASSISTANT_TOOLS: AiToolDefinition[] = [
   {
     type: 'function',
     function: {
