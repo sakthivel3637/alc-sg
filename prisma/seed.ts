@@ -8,10 +8,10 @@ async function main() {
   const solicitorPasswordHash = await bcrypt.hash('Lawyer@123!', 10);
 
   await prisma.user.upsert({
-    where: { email: 'admin@alc.com.sg' },
+    where: { email: 'admin@mlc.com.sg' },
     update: {},
     create: {
-      email: 'admin@alc.com.sg',
+      email: 'admin@mlc.com.sg',
       passwordHash: adminPasswordHash,
       fullName: 'Portal Administrator',
       role: UserRole.ADMIN,
@@ -19,10 +19,10 @@ async function main() {
   });
 
   await prisma.user.upsert({
-    where: { email: 'alia@alc.com.sg' },
+    where: { email: 'alia@mlc.com.sg' },
     update: {},
     create: {
-      email: 'alia@alc.com.sg',
+      email: 'alia@mlc.com.sg',
       passwordHash: solicitorPasswordHash,
       fullName: 'Alia (Solicitor)',
       role: UserRole.SOLICITOR,
@@ -42,8 +42,8 @@ async function main() {
       postalCode: 'Singapore 169876',
       telephone: '68353350',
       fax: '68353352',
-      email: 'alia@alc.com.sg',
-      refPrefix: 'ALC',
+      email: 'alia@mlc.com.sg',
+      refPrefix: 'MLC',
       refSuffix: 'r',
       currentRefYear: 2026,
       nextRefSequence: 262,

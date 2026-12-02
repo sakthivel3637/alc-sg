@@ -136,7 +136,7 @@ function baseStyles(): string {
       display: block;
       margin: 8px 0 4px 0;
     }
-    .alc-script {
+    .mlc-script {
       font-family: "Brush Script MT", "Segoe Script", cursive;
       font-size: 24pt;
       line-height: 1;
@@ -204,7 +204,7 @@ function renderSignatureBlock(
 ): string {
   const sig = signatureDataUri
     ? `<img src="${signatureDataUri}" class="signature-img" alt="Signature" />`
-    : `<div class="alc-script">Alc</div>`;
+    : `<div class="mlc-script">Mlc</div>`;
   return `
     <div style="margin-top: 18px;">
       <div>Yours faithfully,</div>

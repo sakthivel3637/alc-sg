@@ -45,7 +45,7 @@ export const ASSISTANT_TOOLS: OllamaToolDefinition[] = [
         properties: {
           caseIdentifier: {
             type: 'string',
-            description: 'Case ID or Our Ref (e.g. ALC/2026/001r)',
+            description: 'Case ID or Our Ref (e.g. MLC/2026/001r)',
           },
         },
         required: ['caseIdentifier'],
