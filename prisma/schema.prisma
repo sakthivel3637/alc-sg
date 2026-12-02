@@ -1,0 +1,297 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  SOLICITOR
+  PARALEGAL
+}
+
+enum IcType {
+  PINK
+  BLUE
+  FIN
+  PASSPORT
+}
+
+enum ClientRoleInAccident {
+  DRIVER
+  PASSENGER
+  PEDESTRIAN
+  CYCLIST
+  PILLION_RIDER
+}
+
+enum GenderPronoun {
+  HIS
+  HER
+}
+
+enum CaseStatus {
+  NEW_INTAKE
+  WARRANT_SIGNED
+  MEDICALS_REQUESTED
+  MEDICALS_RECEIVED
+  LOD_SENT
+  NEGOTIATING
+  SETTLED
+  CLOSED
+}
+
+enum DamageCategory {
+  GENERAL_PAIN_SUFFERING
+  GENERAL_LOSS_OF_EARNING_CAPACITY
+  SPECIAL_MEDICAL_EXPENSES
+  SPECIAL_TRANSPORT_EXPENSES
+  SPECIAL_COST_OF_REPAIR
+  SPECIAL_LOSS_OF_INCOME
+}
+
+enum DocumentTemplateType {
+  THANK_YOU_LETTER
+  WARRANT_TO_ACT_AND_WARNING
+  CLINICAL_ABSTRACT_APPLICATION
+  MEDICAL_REPORT_REQUEST
+  LETTER_OF_DEMAND
+  NUHS_FORM_A
+  ONBOARDING_PACK
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  passwordHash String
+  fullName     String
+  role         UserRole   @default(PARALEGAL)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  assignedCases      Case[]              @relation("AssignedSolicitor")
+  createdCases       Case[]              @relation("CreatedByUser")
+  generatedDocuments GeneratedDocument[]
+  auditLogs          AuditLog[]
+  refreshTokens      RefreshToken[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model FirmSettings {
+  id                  String   @id @default("default")
+  firmName            String   @default("Arasan Law Chambers")
+  firmSubtitle        String   @default("Advocates & Solicitors")
+  uenNumber           String   @default("53229182D")
+  addressLine1        String   @default("151 Chin Swee Road")
+  addressLine2        String   @default("#06-08 Manhattan House")
+  postalCode          String   @default("Singapore 169876")
+  telephone           String   @default("68353350")
+  fax                 String   @default("68353352")
+  email               String   @default("alia@alc.com.sg")
+  refPrefix           String   @default("ALC")
+  refSuffix           String   @default("r")
+  currentRefYear      Int      @default(2026)
+  nextRefSequence     Int      @default(1)
+  signatureImagePath  String?
+  letterheadLogoPath  String?
+  updatedAt           DateTime @updatedAt
+}
+
+model Hospital {
+  id          String   @id @default(cuid())
+  name        String
+  department  String   @default("Medical Records Office")
+  address     String
+  postalCode  String?
+  telephone   String?
+  email       String?
+  isNuhsGroup Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  cases       Case[]
+}
+
+model Insurer {
+  id             String   @id @default(cuid())
+  name           String
+  attentionLine  String   @default("Manager/Motor Claims Department")
+  address        String
+  postalCode     String?
+  email          String?
+  telephone      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  cases          Case[]
+}
+
+model MedicalExpert {
+  id         String   @id @default(cuid())
+  name       String
+  specialty  String
+  clinicName String
+  address    String?
+  telephone  String?
+  email      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  cases      Case[]
+}
+
+model Client {
+  id                  String        @id @default(cuid())
+  fullName            String
+  nric                String        @unique
+  icType              IcType        @default(PINK)
+  pronoun             GenderPronoun @default(HIS)
+  address             String
+  postalCode          String?
+  occupation          String?
+  homePhone           String?
+  mobilePhone         String?
+  email               String?
+  hasPriorClaim       Boolean       @default(false)
+  priorClaimDate      String?
+  priorClaimLawFirm   String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  cases               Case[]
+}
+
+model Case {
+  id                    String               @id @default(cuid())
+  ourRef                String               @unique
+  yourRef               String?
+  status                CaseStatus           @default(NEW_INTAKE)
+
+  clientId              String
+  client                Client               @relation(fields: [clientId], references: [id])
+
+  assignedSolicitorId   String?
+  assignedSolicitor     User?                @relation("AssignedSolicitor", fields: [assignedSolicitorId], references: [id])
+
+  createdById           String
+  createdBy             User                 @relation("CreatedByUser", fields: [createdById], references: [id])
+
+  // Accident & Vehicle Details
+  accidentDate          DateTime
+  accidentTime          String?
+  accidentLocation      String
+  clientRole            ClientRoleInAccident @default(DRIVER)
+  clientVehicleNo       String?
+  thirdPartyVehicleNo   String?
+  policeInvestigation   String               @default("Not available at the moment.")
+
+  // Related Directories
+  insurerId             String?
+  insurer               Insurer?             @relation(fields: [insurerId], references: [id])
+  hospitalId            String?
+  hospital              Hospital?            @relation(fields: [hospitalId], references: [id])
+  medicalExpertId       String?
+  medicalExpert         MedicalExpert?       @relation(fields: [medicalExpertId], references: [id])
+
+  // Treatment / Clinical Abstract Details
+  treatmentType         String?              // inpatient | outpatient
+  treatmentFrom         DateTime?
+  treatmentTo           DateTime?
+  admissionOrOutpatientNo String?
+  attendingDoctor       String?
+  medicalSpecialty      String?
+  diagnosis             String?
+  mcStartDate           DateTime?
+  mcEndDate             DateTime?
+  mcNumber              String?
+
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  damages               DamageItem[]
+  disbursements         DisbursementItem[]
+  caseDocuments         CaseDocumentListItem[]
+  uploadedFiles         UploadedEvidence[]
+  generatedDocuments    GeneratedDocument[]
+}
+
+model DamageItem {
+  id          String         @id @default(cuid())
+  caseId      String
+  case        Case           @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  category    DamageCategory
+  description String
+  amount      Decimal?       @db.Decimal(12, 2)
+  toBeAssessed Boolean       @default(false)
+  sortOrder   Int            @default(0)
+}
+
+model DisbursementItem {
+  id          String   @id @default(cuid())
+  caseId      String
+  case        Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  description String
+  amount      Decimal  @db.Decimal(12, 2)
+  sortOrder   Int      @default(0)
+}
+
+model CaseDocumentListItem {
+  id          String   @id @default(cuid())
+  caseId      String
+  case        Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  docDate     String   // Supports single or multiple dates like "07.04.26, 21.04.26" or "-"
+  description String
+  sortOrder   Int      @default(0)
+}
+
+model UploadedEvidence {
+  id           String   @id @default(cuid())
+  caseId       String
+  case         Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  title        String
+  category     String   // MEDICAL_REPORT | MC | POLICE_REPORT | LTA_SEARCH | GIA_REPORT | OTHER
+  fileName     String
+  filePath     String
+  mimeType     String
+  fileSize     Int
+  uploadedAt   DateTime @default(now())
+}
+
+model GeneratedDocument {
+  id           String               @id @default(cuid())
+  caseId       String
+  case         Case                 @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  templateType DocumentTemplateType
+  version      Int                  @default(1)
+  fileName     String
+  filePath     String
+  generatedById String
+  generatedBy  User                 @relation(fields: [generatedById], references: [id])
+  createdAt    DateTime             @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+}
