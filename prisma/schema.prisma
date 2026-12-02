@@ -94,7 +94,7 @@ model RefreshToken {
 
 model FirmSettings {
   id                  String   @id @default("default")
-  firmName            String   @default("Arasan Law Chambers")
+  firmName            String   @default("MAGENDRAN LAW CHAMBERS")
   firmSubtitle        String   @default("Advocates & Solicitors")
   uenNumber           String   @default("53229182D")
   addressLine1        String   @default("151 Chin Swee Road")

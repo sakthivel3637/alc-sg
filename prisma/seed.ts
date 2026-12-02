@@ -34,7 +34,7 @@ async function main() {
     update: {},
     create: {
       id: 'default',
-      firmName: 'Arasan Law Chambers',
+      firmName: 'MAGENDRAN LAW CHAMBERS',
       firmSubtitle: 'Advocates & Solicitors',
       uenNumber: '53229182D',
       addressLine1: '151 Chin Swee Road',

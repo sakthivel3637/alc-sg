@@ -104,7 +104,7 @@ export const ASSISTANT_TOOLS: OllamaToolDefinition[] = [
     function: {
       name: 'get_firm_settings',
       description:
-        'Get Arasan Law Chambers firm settings (firm name, UEN, address, phone, fax, email, reference numbering).',
+        'Get MAGENDRAN LAW CHAMBERS firm settings (firm name, UEN, address, phone, fax, email, reference numbering).',
       parameters: {
         type: 'object',
         properties: {},
