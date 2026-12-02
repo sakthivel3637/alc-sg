@@ -201,13 +201,15 @@ export async function checkOllamaHealth(): Promise<{
       modelInstalled,
       error: modelInstalled ? undefined : `Model "${model}" is not pulled yet`,
     };
-  } catch {
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.error('[checkOllamaHealth] failed:', err);
     return {
       available: false,
       baseUrl,
       model,
       modelInstalled: false,
-      error: `Ollama is not reachable at ${baseUrl}`,
+      error: `Ollama is not reachable at ${baseUrl} (${detail})`,
     };
   }
 }
