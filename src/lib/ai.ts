@@ -42,7 +42,7 @@ const PROVIDER_PRESETS: Record<
   gemini: {
     label: 'Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-3.5-flash-lite',
   },
   groq: {
     label: 'Groq',
