@@ -48,7 +48,7 @@ const OLLAMA_CHAT_TIMEOUT_MS = 300_000;
 
 export function getOllamaConfig() {
   return {
-    baseUrl: (process.env.OLLAMA_BASE_URL || 'http://localhost:11434').replace(/\/+$/, ''),
+    baseUrl: (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, ''),
     model: process.env.OLLAMA_MODEL || 'qwen2.5:3b',
   };
 }
