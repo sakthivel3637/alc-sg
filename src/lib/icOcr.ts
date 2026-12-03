@@ -143,11 +143,14 @@ export function validateSingaporeNricChecksum(nric: string): boolean {
 }
 
 function extractNric(text: string): string {
-  const cleanMatch = text.match(/\b([STFGM]\d{7}[A-Z])\b/i);
+  // Normalize common OCR misread of 'S' as '§'
+  const normalized = text.replace(/§/g, 'S');
+
+  const cleanMatch = normalized.match(/\b([STFGM]\d{7}[A-Z])\b/i);
   if (cleanMatch) return cleanMatch[1].toUpperCase();
 
-  const fuzzyMatch = text.match(
-    /\b([STFGM])\s*([0-9OILBS]{7})\s*([A-Z])\b/i
+  const fuzzyMatch = normalized.match(
+    /(?:^|[^A-Z0-9])([STFGM])\s*([0-9OILBS]{7})\s*([A-Z])\b/i
   );
   if (fuzzyMatch) {
     return `${fuzzyMatch[1].toUpperCase()}${sanitizeNricDigits(fuzzyMatch[2])}${fuzzyMatch[3].toUpperCase()}`;
@@ -302,7 +305,12 @@ function extractAddressAndPostal(backLines: string[]): {
     }
     candidateLines.push(...backLines.slice(startIdx + 1));
   } else {
-    candidateLines.push(...backLines);
+    const sgIdx = backLines.findIndex((l) => /\bSINGAPORE\s+\d{6}\b/i.test(l));
+    if (sgIdx === -1) {
+      return { address: '', postalCode: '' };
+    }
+    const sliceStart = Math.max(0, sgIdx - 3);
+    candidateLines.push(...backLines.slice(sliceStart, sgIdx + 1));
   }
 
   const addressParts: string[] = [];
@@ -356,6 +364,69 @@ function extractAddressAndPostal(backLines: string[]): {
   };
 }
 
+function scoreFrontPage(text: string): number {
+  let score = 0;
+  if (/\bIDENTITY\s+CARD/i.test(text)) score += 3;
+  if (/\b(?:Full\s+)?Name\b/i.test(text)) score += 2;
+  if (/\bDate\s+of\s+Birth\b/i.test(text)) score += 2;
+  if (/\bNationality\b|\bSINGAPORE\s+CITIZEN\b|\bPERMANENT\s+RESIDENT\b/i.test(text)) score += 2;
+  if (/\bRace\b/i.test(text)) score += 1;
+  if (/\bSex\b/i.test(text)) score += 1;
+  return score;
+}
+
+function scoreBackPage(text: string): number {
+  let score = 0;
+  if (/\b(?:Residential\s+)?Address\b/i.test(text)) score += 3;
+  if (/\bSINGAPORE\s+\d{6}\b/i.test(text)) score += 3;
+  if (/#\d{1,3}-\d{1,5}/.test(text)) score += 2;
+  return score;
+}
+
+function classifyFrontAndBackPages(pageTexts: string[]): {
+  frontText: string;
+  backText: string;
+} {
+  if (pageTexts.length === 0) return { frontText: '', backText: '' };
+  if (pageTexts.length === 1) {
+    return { frontText: pageTexts[0], backText: pageTexts[0] };
+  }
+
+  let bestFrontIdx = 0;
+  let bestFrontScore = -1;
+  for (let i = 0; i < pageTexts.length; i++) {
+    const s = scoreFrontPage(pageTexts[i]);
+    if (s > bestFrontScore) {
+      bestFrontScore = s;
+      bestFrontIdx = i;
+    }
+  }
+
+  let bestBackIdx = bestFrontIdx === 0 ? 1 : 0;
+  let bestBackScore = -1;
+  for (let i = 0; i < pageTexts.length; i++) {
+    if (i === bestFrontIdx) continue;
+    const s = scoreBackPage(pageTexts[i]);
+    if (s > bestBackScore) {
+      bestBackScore = s;
+      bestBackIdx = i;
+    }
+  }
+
+  // If no distinct back page scored > 0, check if front page itself also has back markers
+  if (bestBackScore <= 0 && scoreBackPage(pageTexts[bestFrontIdx]) > 0) {
+    return {
+      frontText: pageTexts[bestFrontIdx],
+      backText: pageTexts[bestFrontIdx],
+    };
+  }
+
+  return {
+    frontText: pageTexts[bestFrontIdx],
+    backText: pageTexts[bestBackIdx],
+  };
+}
+
 function buildIcResult(
   frontText: string,
   backText: string,
@@ -364,10 +435,10 @@ function buildIcResult(
 ): IcOcrResponse {
   const frontLines = splitLines(frontText);
   const backLines = splitLines(backText);
+  const hasSeparateSides = frontText !== backText && Boolean(backText);
 
   const frontNric = extractNric(frontText);
-  const backNric =
-    source === 'IMAGE' && backText ? extractNric(backText) : '';
+  const backNric = hasSeparateSides ? extractNric(backText) : '';
   const nric = frontNric || backNric;
 
   const fullName = extractName(frontLines);
@@ -382,7 +453,7 @@ function buildIcResult(
     ? validateSingaporeNricChecksum(nric)
     : false;
   const frontBackMatch =
-    source === 'IMAGE' && frontNric && backNric
+    hasSeparateSides && frontNric && backNric
       ? frontNric === backNric
       : null;
   const postalCodeValid = /^\d{6}$/.test(postalCode);
@@ -412,7 +483,7 @@ function buildIcResult(
   }
   if (frontBackMatch === false) {
     warnings.push(
-      `Front NRIC (${frontNric}) does not match Back NRIC (${backNric}). Ensure both photos belong to the same client.`
+      `Front NRIC (${frontNric}) does not match Back NRIC (${backNric}). Ensure both sides belong to the same client.`
     );
   }
   if (postalCode && !postalCodeValid) {
@@ -475,15 +546,8 @@ export async function extractSingaporeIcFromPdf(
 
   // Digital text-based PDF
   if (nonWsLength >= 30) {
-    const frontText = pageTexts[0] || combinedText;
-    const backText =
-      pageTexts.length >= 2 ? pageTexts.slice(1).join('\n') : combinedText;
-    // If page 1 already has address and page 2 doesn't, search combinedText for back
-    const effectiveBackText =
-      /\bAddress\b|\bSINGAPORE\s+\d{6}\b/i.test(backText)
-        ? backText
-        : combinedText;
-    return buildIcResult(frontText, effectiveBackText, 95, 'PDF_TEXT');
+    const { frontText, backText } = classifyFrontAndBackPages(pageTexts);
+    return buildIcResult(frontText, backText, 95, 'PDF_TEXT');
   }
 
   // Scanned / image-only PDF: render pages to PNG and run Tesseract OCR
@@ -501,9 +565,9 @@ export async function extractSingaporeIcFromPdf(
     ocrResults.push(await recognizeBuffer(pngBuffer));
   }
 
-  const frontText = ocrResults[0]?.text || '';
-  const backText =
-    ocrResults.length >= 2 ? ocrResults[1].text : ocrResults[0]?.text || '';
+  const { frontText, backText } = classifyFrontAndBackPages(
+    ocrResults.map((r) => r.text)
+  );
   const avgConfidence =
     ocrResults.length > 0
       ? Math.round(
