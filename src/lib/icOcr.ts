@@ -1,4 +1,5 @@
 import path from 'node:path';
+import * as mupdf from 'mupdf';
 import sharp from 'sharp';
 import { createWorker, type Worker } from 'tesseract.js';
 
@@ -20,8 +21,8 @@ export interface IcVerificationResult {
   frontBackMatch: boolean | null;
   hasFrontFields: boolean;
   hasBackFields: boolean;
-  combinedImageDetected: boolean;
   postalCodeValid: boolean;
+  source: 'IMAGE' | 'PDF_TEXT' | 'PDF_OCR';
   warnings: string[];
 }
 
@@ -168,11 +169,11 @@ function extractName(frontLines: string[]): string {
 
   for (let i = 0; i < frontLines.length; i++) {
     const line = frontLines[i];
-    const inlineMatch = line.match(/^Name\s*[:\-]?\s*(.+)$/i);
+    const inlineMatch = line.match(/^(?:Full\s+)?Name\s*[:\-]?\s*(.+)$/i);
     if (inlineMatch && inlineMatch[1].trim().length >= 2) {
       return cleanName(inlineMatch[1]);
     }
-    if (/^Name\b/i.test(line)) {
+    if (/^(?:Full\s+)?Name\b/i.test(line)) {
       const collected: string[] = [];
       for (let j = i + 1; j < frontLines.length && j <= i + 3; j++) {
         if (stopPattern.test(frontLines[j])) break;
@@ -230,8 +231,8 @@ function extractIcType(frontText: string, nric: string): ExtractedIcType {
 function extractPronoun(frontLines: string[]): ExtractedPronoun {
   for (let i = 0; i < frontLines.length; i++) {
     const line = frontLines[i];
-    if (/\bSex\b/i.test(line)) {
-      const sameLine = line.match(/\bSex\b[^A-Z]*(F|M|FEMALE|MALE)\b/i);
+    if (/\b(?:Sex|Gender)\b/i.test(line)) {
+      const sameLine = line.match(/\b(?:Sex|Gender)\b[^A-Z]*(FEMALE|MALE|F|M)\b/i);
       if (sameLine) {
         return /^F/i.test(sameLine[1]) ? 'HER' : 'HIS';
       }
@@ -286,13 +287,23 @@ function extractAddressAndPostal(backLines: string[]): {
   address: string;
   postalCode: string;
 } {
-  let startIdx = backLines.findIndex((l) => /^Address\b/i.test(l));
+  let startIdx = backLines.findIndex((l) => /^(?:Residential\s+)?Address\b/i.test(l));
   if (startIdx === -1) {
     startIdx = backLines.findIndex((l) => /\bAddress\b/i.test(l));
   }
 
-  const candidateLines =
-    startIdx >= 0 ? backLines.slice(startIdx + 1) : backLines;
+  const candidateLines: string[] = [];
+  if (startIdx >= 0) {
+    const inlineAddr = backLines[startIdx].match(
+      /^(?:Residential\s+)?Address\s*[:\-]\s*(.+)$/i
+    );
+    if (inlineAddr && inlineAddr[1].trim()) {
+      candidateLines.push(inlineAddr[1].trim());
+    }
+    candidateLines.push(...backLines.slice(startIdx + 1));
+  } else {
+    candidateLines.push(...backLines);
+  }
 
   const addressParts: string[] = [];
   let postalCode = '';
@@ -345,98 +356,18 @@ function extractAddressAndPostal(backLines: string[]): {
   };
 }
 
-function hasBackMarkers(text: string): boolean {
-  return /\bAddress\b/i.test(text) || /\bSINGAPORE\s+\d{6}\b/i.test(text);
-}
-
-function hasFrontMarkers(text: string): boolean {
-  return (
-    /\bIDENTITY\s+CARD/i.test(text) ||
-    /\bName\b/i.test(text) ||
-    /\bDate\s+of\s+Birth\b/i.test(text) ||
-    Boolean(extractNric(text))
-  );
-}
-
-async function splitCombinedImageIfVertical(
-  buffer: Buffer
-): Promise<{ topBuffer: Buffer; bottomBuffer: Buffer } | null> {
-  const meta = await sharp(buffer).rotate().metadata();
-  const width = meta.width ?? 0;
-  const height = meta.height ?? 0;
-
-  if (!width || !height || height < width * 0.55) {
-    return null;
-  }
-
-  const normalized = await sharp(buffer).rotate().toBuffer();
-  const normMeta = await sharp(normalized).metadata();
-  const w = normMeta.width ?? width;
-  const h = normMeta.height ?? height;
-
-  const topHeight = Math.round(h * 0.52);
-  const bottomTop = Math.round(h * 0.48);
-  const bottomHeight = h - bottomTop;
-
-  const [topBuffer, bottomBuffer] = await Promise.all([
-    sharp(normalized)
-      .extract({ left: 0, top: 0, width: w, height: topHeight })
-      .toBuffer(),
-    sharp(normalized)
-      .extract({ left: 0, top: bottomTop, width: w, height: bottomHeight })
-      .toBuffer(),
-  ]);
-
-  return { topBuffer, bottomBuffer };
-}
-
-export async function extractSingaporeIc(
-  frontBuffer: Buffer,
-  backBuffer?: Buffer
-): Promise<IcOcrResponse> {
-  let frontText = '';
-  let backText = '';
-  let confidence = 0;
-  let combinedImageDetected = false;
-
-  if (backBuffer) {
-    const [frontRes, backRes] = await Promise.all([
-      recognizeBuffer(frontBuffer),
-      recognizeBuffer(backBuffer),
-    ]);
-    frontText = frontRes.text;
-    backText = backRes.text;
-    confidence = Math.round((frontRes.confidence + backRes.confidence) / 2);
-  } else {
-    const fullRes = await recognizeBuffer(frontBuffer);
-    confidence = fullRes.confidence;
-
-    if (hasBackMarkers(fullRes.text) && hasFrontMarkers(fullRes.text)) {
-      combinedImageDetected = true;
-      const halves = await splitCombinedImageIfVertical(frontBuffer);
-      if (halves) {
-        const [topRes, bottomRes] = await Promise.all([
-          recognizeBuffer(halves.topBuffer),
-          recognizeBuffer(halves.bottomBuffer),
-        ]);
-        frontText = topRes.text;
-        backText = bottomRes.text;
-        confidence = Math.round((topRes.confidence + bottomRes.confidence) / 2);
-      } else {
-        frontText = fullRes.text;
-        backText = fullRes.text;
-      }
-    } else {
-      frontText = fullRes.text;
-      backText = '';
-    }
-  }
-
+function buildIcResult(
+  frontText: string,
+  backText: string,
+  confidence: number,
+  source: IcVerificationResult['source']
+): IcOcrResponse {
   const frontLines = splitLines(frontText);
   const backLines = splitLines(backText);
 
   const frontNric = extractNric(frontText);
-  const backNric = backText ? extractNric(backText) : '';
+  const backNric =
+    source === 'IMAGE' && backText ? extractNric(backText) : '';
   const nric = frontNric || backNric;
 
   const fullName = extractName(frontLines);
@@ -451,7 +382,9 @@ export async function extractSingaporeIc(
     ? validateSingaporeNricChecksum(nric)
     : false;
   const frontBackMatch =
-    frontNric && backNric ? frontNric === backNric : null;
+    source === 'IMAGE' && frontNric && backNric
+      ? frontNric === backNric
+      : null;
   const postalCodeValid = /^\d{6}$/.test(postalCode);
 
   const hasFrontFields = Boolean(nric || fullName);
@@ -460,16 +393,12 @@ export async function extractSingaporeIc(
   const warnings: string[] = [];
   if (!hasFrontFields) {
     warnings.push(
-      'Could not clearly detect front IC details (Name / NRIC). Please check image clarity.'
+      'Could not clearly detect client identification details (Name / NRIC). Please check document clarity.'
     );
   }
-  if (!backBuffer && !combinedImageDetected) {
+  if (!hasBackFields) {
     warnings.push(
-      'No back IC image was provided and no back address was detected in the front image.'
-    );
-  } else if (!hasBackFields) {
-    warnings.push(
-      'Could not clearly detect residential address or postal code from the back of the IC.'
+      'Could not clearly detect residential address or postal code.'
     );
   }
   if (nric && !nricFormatValid) {
@@ -505,10 +434,83 @@ export async function extractSingaporeIc(
       frontBackMatch,
       hasFrontFields,
       hasBackFields,
-      combinedImageDetected,
       postalCodeValid,
+      source,
       warnings,
     },
     confidence,
   };
+}
+
+export async function extractSingaporeIc(
+  frontBuffer: Buffer,
+  backBuffer: Buffer
+): Promise<IcOcrResponse> {
+  const [frontRes, backRes] = await Promise.all([
+    recognizeBuffer(frontBuffer),
+    recognizeBuffer(backBuffer),
+  ]);
+  const confidence = Math.round(
+    (frontRes.confidence + backRes.confidence) / 2
+  );
+  return buildIcResult(frontRes.text, backRes.text, confidence, 'IMAGE');
+}
+
+export async function extractSingaporeIcFromPdf(
+  pdfBuffer: Buffer
+): Promise<IcOcrResponse> {
+  const doc = mupdf.Document.openDocument(pdfBuffer, 'application/pdf');
+  const pageCount = doc.countPages();
+  const maxPages = Math.min(pageCount, 3);
+
+  const pageTexts: string[] = [];
+  for (let i = 0; i < maxPages; i++) {
+    const page = doc.loadPage(i);
+    const text = page.toStructuredText('preserve-whitespace').asText();
+    pageTexts.push(text || '');
+  }
+
+  const combinedText = pageTexts.join('\n');
+  const nonWsLength = combinedText.replace(/\s+/g, '').length;
+
+  // Digital text-based PDF
+  if (nonWsLength >= 30) {
+    const frontText = pageTexts[0] || combinedText;
+    const backText =
+      pageTexts.length >= 2 ? pageTexts.slice(1).join('\n') : combinedText;
+    // If page 1 already has address and page 2 doesn't, search combinedText for back
+    const effectiveBackText =
+      /\bAddress\b|\bSINGAPORE\s+\d{6}\b/i.test(backText)
+        ? backText
+        : combinedText;
+    return buildIcResult(frontText, effectiveBackText, 95, 'PDF_TEXT');
+  }
+
+  // Scanned / image-only PDF: render pages to PNG and run Tesseract OCR
+  const ocrPages = Math.min(pageCount, 2);
+  const ocrResults: Array<{ text: string; confidence: number }> = [];
+  for (let i = 0; i < ocrPages; i++) {
+    const page = doc.loadPage(i);
+    const pixmap = page.toPixmap(
+      mupdf.Matrix.scale(2.5, 2.5),
+      mupdf.ColorSpace.DeviceRGB,
+      false,
+      true
+    );
+    const pngBuffer = Buffer.from(pixmap.asPNG());
+    ocrResults.push(await recognizeBuffer(pngBuffer));
+  }
+
+  const frontText = ocrResults[0]?.text || '';
+  const backText =
+    ocrResults.length >= 2 ? ocrResults[1].text : ocrResults[0]?.text || '';
+  const avgConfidence =
+    ocrResults.length > 0
+      ? Math.round(
+          ocrResults.reduce((sum, r) => sum + r.confidence, 0) /
+            ocrResults.length
+        )
+      : 0;
+
+  return buildIcResult(frontText, backText, avgConfidence, 'PDF_OCR');
 }
