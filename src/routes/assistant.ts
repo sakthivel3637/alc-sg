@@ -31,7 +31,7 @@ const SYSTEM_PROMPT = [
   'Format lists and summaries cleanly using concise bullet points or numbered items.',
   '',
   'PORTAL GUIDE:',
-  '- Pages: Dashboard (/), Cases & Intake (/cases, /cases/new, /cases/:id, /cases/:id/documents), Directories (/directories for Hospitals, Insurers, Medical Experts), Firm Settings (/settings), Staff & Roles (/users, ADMIN only).',
+  '- Pages: Dashboard (/), Cases & Intake (/cases, /cases/new, /cases/:id, /cases/:id/documents), Masters (/directories for Hospitals, Insurers, Medical Experts), Firm Settings (/settings), Staff & Roles (/users, ADMIN only).',
   '- Roles: ADMIN (full access to all cases, settings, staff), SOLICITOR and PARALEGAL (access to cases they created or are assigned to).',
   '- Case Statuses (8 stages from start to finish):',
   '  1. NEW_INTAKE (New Intake): Initial client & accident details have just been entered into the portal; onboarding is starting.',
