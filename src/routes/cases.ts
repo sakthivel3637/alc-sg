@@ -214,15 +214,12 @@ router.post('/', async (req, res, next) => {
       if (!ourRef) {
         const settings = await tx.firmSettings.upsert({
           where: { id: 'default' },
-          update: {},
-          create: { id: 'default' },
+          update: { nextRefSequence: { increment: 1 } },
+          create: { id: 'default', nextRefSequence: 2 },
         });
+        const sequence = settings.nextRefSequence - 1;
         const initials = buildInitials(client.fullName);
-        ourRef = `${settings.refPrefix}.${settings.currentRefYear}.${settings.nextRefSequence}.${initials}.${settings.refSuffix}`;
-        await tx.firmSettings.update({
-          where: { id: 'default' },
-          data: { nextRefSequence: { increment: 1 } },
-        });
+        ourRef = `${settings.refPrefix}.${settings.currentRefYear}.${sequence}.${initials}.${settings.refSuffix}`;
       }
 
       return tx.case.create({
