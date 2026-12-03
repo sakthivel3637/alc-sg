@@ -117,8 +117,12 @@ router.get('/evidence/:evidenceId/download', async (req, res, next) => {
       throw new AppError('File missing on disk', 404);
     }
 
-    res.setHeader('Content-Type', item.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${item.fileName}"`);
+    const asciiFallback = item.fileName.replace(/[^\x20-\x7E]|["\\]/g, '_');
+    res.setHeader('Content-Type', item.mimeType || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(item.fileName)}`
+    );
     fs.createReadStream(fullPath).pipe(res);
   } catch (err) {
     next(err);
