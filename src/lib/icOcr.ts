@@ -168,41 +168,32 @@ function splitLines(text: string): string[] {
 
 function extractName(frontLines: string[]): string {
   const stopPattern =
-    /^(race|date\s*of\s*birth|dob|sex|gender|nationality|country)\b/i;
+    /\b(race|date\s*of\s*birth|dob|sex|gender|nationality|country)\b/i;
 
   for (let i = 0; i < frontLines.length; i++) {
     const line = frontLines[i];
-    const inlineMatch = line.match(/^(?:Full\s+)?Name\s*[:\-]?\s*(.+)$/i);
-    if (inlineMatch && inlineMatch[1].trim().length >= 2) {
-      return cleanName(inlineMatch[1]);
+    const inlineColon = line.match(/\b(?:Full\s+)?Name\s*[:\-]\s*(.+)$/i);
+    if (inlineColon && inlineColon[1].trim().length >= 2) {
+      return cleanName(inlineColon[1]);
     }
-    if (/^(?:Full\s+)?Name\b/i.test(line)) {
+    if (/\b(?:Full\s+)?Name\b/i.test(line)) {
       const collected: string[] = [];
-      for (let j = i + 1; j < frontLines.length && j <= i + 3; j++) {
+      for (let j = i + 1; j < frontLines.length && j <= i + 2; j++) {
         if (stopPattern.test(frontLines[j])) break;
         collected.push(frontLines[j]);
       }
       if (collected.length > 0) {
-        return cleanName(collected.join(' '));
+        const cleaned = cleanName(collected.join(' '));
+        if (cleaned.length >= 2) return cleaned;
       }
     }
   }
 
   // Fallback: when "Name" label is missed, take the line right before "Race"
-  // or right after "IDENTITY CARD NO."
   const raceIdx = frontLines.findIndex((l) => /\bRace\b/i.test(l));
   if (raceIdx > 0) {
     const candidate = frontLines[raceIdx - 1];
-    if (!/IDENTITY\s+CARD|REPUBLIC\s+OF\s+SINGAPORE/i.test(candidate)) {
-      const cleaned = cleanName(candidate);
-      if (cleaned.length >= 3) return cleaned;
-    }
-  }
-
-  const idIdx = frontLines.findIndex((l) => /IDENTITY\s+CARD/i.test(l));
-  if (idIdx >= 0 && idIdx + 1 < frontLines.length) {
-    const candidate = frontLines[idIdx + 1];
-    if (!stopPattern.test(candidate)) {
+    if (!/IDENTITY\s+CARD|REPUBLIC\s+OF\s+SINGAPORE|\bNAME\b/i.test(candidate)) {
       const cleaned = cleanName(candidate);
       if (cleaned.length >= 3) return cleaned;
     }
@@ -212,7 +203,8 @@ function extractName(frontLines: string[]): string {
 }
 
 function cleanName(raw: string): string {
-  // Strip leading/trailing single-char or symbol watermark noise (e.g. "A TAN YEE LING A=")
+  // Strip only leading single-letter/symbol watermark noise (e.g. "A TAN YEE LING A="),
+  // preserving real 2-3 letter surnames like TAN, LIM, LEE, NG, ALI.
   const stripped = raw
     .replace(/^[^A-Z]*(?:[A-Z]\s+)+(?=[A-Z]{2,})/i, '')
     .replace(/\s+[A-Z0-9=<>|~_]{1,2}[^A-Z]*$/i, '');
@@ -267,7 +259,7 @@ function cleanAddressLine(line: string): string {
   const tokens = line.split(/\s+/);
   while (tokens.length > 0) {
     const last = tokens[tokens.length - 1];
-    if (/[a-z’'|=~><¢_\\]/.test(last)) {
+    if (/[a-z’'|=~><¢_\\/{}]+/.test(last)) {
       tokens.pop();
       // Also drop an immediately preceding short 2-digit noise token like "77" in "77 fi"
       if (tokens.length > 1 && /^\d{2}$/.test(tokens[tokens.length - 1])) {
@@ -427,11 +419,39 @@ function classifyFrontAndBackPages(pageTexts: string[]): {
   };
 }
 
+async function extractFrontCenterName(frontBuffer: Buffer): Promise<string> {
+  try {
+    const trimmed = await sharp(frontBuffer)
+      .rotate()
+      .trim({ threshold: 25 })
+      .toBuffer();
+    const meta = await sharp(trimmed).metadata();
+    const w = meta.width ?? 0;
+    const h = meta.height ?? 0;
+    if (w < 200 || h < 120) return '';
+
+    const crop = await sharp(trimmed)
+      .extract({
+        left: Math.round(w * 0.34),
+        top: Math.round(h * 0.22),
+        width: Math.round(w * 0.36),
+        height: Math.round(h * 0.66),
+      })
+      .toBuffer();
+
+    const res = await recognizeBuffer(crop);
+    return extractName(splitLines(res.text));
+  } catch {
+    return '';
+  }
+}
+
 function buildIcResult(
   frontText: string,
   backText: string,
   confidence: number,
-  source: IcVerificationResult['source']
+  source: IcVerificationResult['source'],
+  overrideFullName?: string
 ): IcOcrResponse {
   const frontLines = splitLines(frontText);
   const backLines = splitLines(backText);
@@ -441,7 +461,10 @@ function buildIcResult(
   const backNric = hasSeparateSides ? extractNric(backText) : '';
   const nric = frontNric || backNric;
 
-  const fullName = extractName(frontLines);
+  const fullName =
+    overrideFullName && overrideFullName.length >= 3
+      ? overrideFullName
+      : extractName(frontLines);
   const icType = extractIcType(frontText, nric);
   const pronoun = extractPronoun(frontLines);
   const { address, postalCode } = backText
@@ -517,14 +540,21 @@ export async function extractSingaporeIc(
   frontBuffer: Buffer,
   backBuffer: Buffer
 ): Promise<IcOcrResponse> {
-  const [frontRes, backRes] = await Promise.all([
+  const [frontRes, backRes, centerName] = await Promise.all([
     recognizeBuffer(frontBuffer),
     recognizeBuffer(backBuffer),
+    extractFrontCenterName(frontBuffer),
   ]);
   const confidence = Math.round(
     (frontRes.confidence + backRes.confidence) / 2
   );
-  return buildIcResult(frontRes.text, backRes.text, confidence, 'IMAGE');
+  return buildIcResult(
+    frontRes.text,
+    backRes.text,
+    confidence,
+    'IMAGE',
+    centerName
+  );
 }
 
 export async function extractSingaporeIcFromPdf(
@@ -552,6 +582,7 @@ export async function extractSingaporeIcFromPdf(
 
   // Scanned / image-only PDF: render pages to PNG and run Tesseract OCR
   const ocrPages = Math.min(pageCount, 2);
+  const pagePngs: Buffer[] = [];
   const ocrResults: Array<{ text: string; confidence: number }> = [];
   for (let i = 0; i < ocrPages; i++) {
     const page = doc.loadPage(i);
@@ -562,12 +593,18 @@ export async function extractSingaporeIcFromPdf(
       true
     );
     const pngBuffer = Buffer.from(pixmap.asPNG());
+    pagePngs.push(pngBuffer);
     ocrResults.push(await recognizeBuffer(pngBuffer));
   }
 
-  const { frontText, backText } = classifyFrontAndBackPages(
-    ocrResults.map((r) => r.text)
-  );
+  const pageTextsList = ocrResults.map((r) => r.text);
+  const { frontText, backText } = classifyFrontAndBackPages(pageTextsList);
+  const frontPageIdx = pageTextsList.indexOf(frontText);
+  const centerName =
+    frontPageIdx >= 0 && pagePngs[frontPageIdx]
+      ? await extractFrontCenterName(pagePngs[frontPageIdx])
+      : '';
+
   const avgConfidence =
     ocrResults.length > 0
       ? Math.round(
@@ -576,5 +613,11 @@ export async function extractSingaporeIcFromPdf(
         )
       : 0;
 
-  return buildIcResult(frontText, backText, avgConfidence, 'PDF_OCR');
+  return buildIcResult(
+    frontText,
+    backText,
+    avgConfidence,
+    'PDF_OCR',
+    centerName
+  );
 }
