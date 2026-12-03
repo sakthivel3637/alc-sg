@@ -12,6 +12,7 @@ import documentRoutes from './routes/documents.js';
 import evidenceRoutes from './routes/evidence.js';
 import dashboardRoutes from './routes/dashboard.js';
 import assistantRoutes from './routes/assistant.js';
+import icRoutes from './routes/ic.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const app = express();
@@ -55,6 +56,7 @@ app.use('/api/directories', directoryRoutes);
 app.use('/api/cases', caseRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/assistant', assistantRoutes);
+app.use('/api/ic', icRoutes);
 app.use('/api', documentRoutes);
 app.use('/api', evidenceRoutes);
 
