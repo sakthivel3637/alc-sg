@@ -59,20 +59,33 @@ function runSerializedOcr<T>(task: (worker: Worker) => Promise<T>): Promise<T> {
 
 async function preprocessImage(
   buffer: Buffer,
-  options?: { threshold?: number }
+  options?: {
+    threshold?: number;
+    clahe?: boolean;
+    rotateDeg?: number;
+  }
 ): Promise<Buffer> {
-  const base = sharp(buffer).rotate();
-  const meta = await base.metadata();
+  // First normalize EXIF orientation, then apply any explicit rotation
+  let base = sharp(buffer).rotate();
+  if (options?.rotateDeg) {
+    base = base.rotate(options.rotateDeg);
+  }
+  const orientedBuffer = await base.toBuffer();
+  const meta = await sharp(orientedBuffer).metadata();
   const width = meta.width ?? 0;
 
-  let pipeline = sharp(buffer).rotate().grayscale();
+  let pipeline = sharp(orientedBuffer).grayscale();
 
-  if (width > 0 && width < 2000) {
+  if (width > 0 && width < 2200) {
     pipeline = pipeline.resize({
-      width: 2000,
+      width: 2200,
       withoutEnlargement: false,
       kernel: sharp.kernel.lanczos3,
     });
+  }
+
+  if (options?.clahe) {
+    pipeline = pipeline.clahe({ width: 64, height: 64, maxSlope: 3 });
   }
 
   pipeline = pipeline.normalize().sharpen({ sigma: 1.0 });
@@ -81,33 +94,90 @@ async function preprocessImage(
     pipeline = pipeline.threshold(options.threshold);
   }
 
-  return pipeline.png().toBuffer();
+  return pipeline.withMetadata({ density: 300 }).png().toBuffer();
+}
+
+function hasKeyIcMarkers(text: string): boolean {
+  return (
+    Boolean(extractNric(text)) ||
+    /\b(?:IDENTITY\s+CARD|SINGAPORE\s+\d{6}|Residential\s+Address|Date\s+of\s+Birth)\b/i.test(
+      text
+    )
+  );
+}
+
+async function recognizeWithBestPass(
+  buffer: Buffer,
+  rotateDeg?: number
+): Promise<{ text: string; confidence: number }> {
+  const processed = await preprocessImage(buffer, { rotateDeg });
+  const result = await runSerializedOcr((worker) => worker.recognize(processed));
+  let best = {
+    text: result.data.text || '',
+    confidence: Math.round(result.data.confidence || 0),
+  };
+
+  // Lighting-resilient CLAHE pass for uneven shadows / glare on camera photos
+  if (best.confidence < 65 || !hasKeyIcMarkers(best.text)) {
+    const claheBuf = await preprocessImage(buffer, { clahe: true, rotateDeg });
+    const claheRes = await runSerializedOcr((worker) => worker.recognize(claheBuf));
+    const claheConf = Math.round(claheRes.data.confidence || 0);
+    const claheText = claheRes.data.text || '';
+    const claheBetter =
+      (hasKeyIcMarkers(claheText) && !hasKeyIcMarkers(best.text)) ||
+      (hasKeyIcMarkers(claheText) === hasKeyIcMarkers(best.text) &&
+        claheConf > best.confidence);
+    if (claheBetter) {
+      best = { text: claheText, confidence: claheConf };
+    }
+  }
+
+  // Fallback binarization for very faded B&W scans
+  if (best.confidence < 50 && !hasKeyIcMarkers(best.text)) {
+    const binarized = await preprocessImage(buffer, {
+      threshold: 140,
+      rotateDeg,
+    });
+    const retry = await runSerializedOcr((worker) =>
+      worker.recognize(binarized)
+    );
+    const retryConf = Math.round(retry.data.confidence || 0);
+    const retryText = retry.data.text || '';
+    if (
+      (hasKeyIcMarkers(retryText) && !hasKeyIcMarkers(best.text)) ||
+      retryConf > best.confidence
+    ) {
+      best = { text: retryText, confidence: retryConf };
+    }
+  }
+
+  return best;
 }
 
 async function recognizeBuffer(buffer: Buffer): Promise<{
   text: string;
   confidence: number;
 }> {
-  const processed = await preprocessImage(buffer);
-  const result = await runSerializedOcr((worker) => worker.recognize(processed));
-  const text = result.data.text || '';
-  const confidence = Math.round(result.data.confidence || 0);
+  let best = await recognizeWithBestPass(buffer);
 
-  // If confidence is very low on faded B&W scans, retry with adaptive binarization
-  if (confidence < 50) {
-    const binarized = await preprocessImage(buffer, { threshold: 145 });
-    const retry = await runSerializedOcr((worker) =>
-      worker.recognize(binarized)
-    );
-    if ((retry.data.confidence || 0) > confidence) {
-      return {
-        text: retry.data.text || '',
-        confidence: Math.round(retry.data.confidence || 0),
-      };
+  // If upright OCR failed to find key IC markers and confidence is low, try rotated orientations
+  if (best.confidence < 60 && !hasKeyIcMarkers(best.text)) {
+    for (const deg of [180, 90, 270]) {
+      const rotated = await recognizeWithBestPass(buffer, deg);
+      const isBetter =
+        (hasKeyIcMarkers(rotated.text) && !hasKeyIcMarkers(best.text)) ||
+        (hasKeyIcMarkers(rotated.text) === hasKeyIcMarkers(best.text) &&
+          rotated.confidence > best.confidence);
+      if (isBetter) {
+        best = rotated;
+      }
+      if (hasKeyIcMarkers(best.text) && best.confidence >= 60) {
+        break;
+      }
     }
   }
 
-  return { text, confidence };
+  return best;
 }
 
 function sanitizeNricDigits(rawDigits: string): string {
@@ -430,6 +500,10 @@ async function extractFrontCenterName(frontBuffer: Buffer): Promise<string> {
     const h = meta.height ?? 0;
     if (w < 200 || h < 120) return '';
 
+    // Only apply the center-name crop if the image is roughly landscape IC proportions
+    const aspect = w / h;
+    if (aspect < 1.2 || aspect > 2.0) return '';
+
     const crop = await sharp(trimmed)
       .extract({
         left: Math.round(w * 0.34),
@@ -461,10 +535,13 @@ function buildIcResult(
   const backNric = hasSeparateSides ? extractNric(backText) : '';
   const nric = frontNric || backNric;
 
+  const parsedName = extractName(frontLines);
   const fullName =
-    overrideFullName && overrideFullName.length >= 3
-      ? overrideFullName
-      : extractName(frontLines);
+    parsedName.length >= 3
+      ? parsedName
+      : overrideFullName && overrideFullName.length >= 3
+        ? overrideFullName
+        : parsedName;
   const icType = extractIcType(frontText, nric);
   const pronoun = extractPronoun(frontLines);
   const { address, postalCode } = backText
