@@ -20,6 +20,8 @@ const generateSchema = z.object({
   templateType: z.nativeEnum(DocumentTemplateType),
   previewOnly: z.boolean().default(false),
   packTypes: z.array(z.nativeEnum(DocumentTemplateType)).optional(),
+  includeEvidence: z.boolean().default(true),
+  evidenceIds: z.array(z.string()).optional(),
 });
 
 router.get('/cases/:caseId/documents', async (req, res, next) => {
@@ -51,13 +53,15 @@ router.post('/cases/:caseId/documents/generate', async (req, res, next) => {
   try {
     const caseId = String(req.params.caseId);
     await assertCaseAccess(caseId, req.user!);
-    const { templateType, previewOnly, packTypes } = generateSchema.parse(req.body);
+    const { templateType, previewOnly, packTypes, includeEvidence, evidenceIds } =
+      generateSchema.parse(req.body);
+    const packOptions = { packTypes, includeEvidence, evidenceIds };
 
     if (previewOnly) {
       const { buffer, caseData } = await generateCasePdfBuffer(
         caseId,
         templateType,
-        packTypes
+        packOptions
       );
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader(
@@ -72,7 +76,7 @@ router.post('/cases/:caseId/documents/generate', async (req, res, next) => {
       caseId,
       templateType,
       req.user!.userId,
-      packTypes
+      packOptions
     );
     res.status(201).json({ document: record });
   } catch (err) {
