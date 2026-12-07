@@ -159,13 +159,8 @@ export async function saveGeneratedPdf(
   });
   const version = (lastDoc?.version ?? 0) + 1;
 
-  const dir = path.resolve(process.env.UPLOAD_DIR || './uploads', 'generated', caseId);
-  fs.mkdirSync(dir, { recursive: true });
-
   const safeRef = caseData.ourRef.replace(/[^a-zA-Z0-9._-]/g, '_');
   const fileName = `${safeRef}_${templateType}_v${version}.pdf`;
-  const filePath = path.join(dir, fileName);
-  fs.writeFileSync(filePath, buffer);
 
   const record = await prisma.generatedDocument.create({
     data: {
@@ -174,9 +169,18 @@ export async function saveGeneratedPdf(
       version,
       fileName,
       filePath: `/uploads/generated/${caseId}/${fileName}`,
+      fileData: new Uint8Array(buffer),
       generatedById: userId,
     },
-    include: {
+    select: {
+      id: true,
+      caseId: true,
+      templateType: true,
+      version: true,
+      fileName: true,
+      filePath: true,
+      generatedById: true,
+      createdAt: true,
       generatedBy: { select: { fullName: true, email: true } },
     },
   });

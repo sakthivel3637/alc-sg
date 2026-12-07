@@ -28,7 +28,17 @@ router.get('/cases/:caseId/documents', async (req, res, next) => {
     await assertCaseAccess(caseId, req.user!);
     const documents = await prisma.generatedDocument.findMany({
       where: { caseId },
-      include: { generatedBy: { select: { fullName: true, email: true } } },
+      select: {
+        id: true,
+        caseId: true,
+        templateType: true,
+        version: true,
+        fileName: true,
+        filePath: true,
+        generatedById: true,
+        createdAt: true,
+        generatedBy: { select: { fullName: true, email: true } },
+      },
       orderBy: { createdAt: 'desc' },
     });
     res.json({ documents });
@@ -118,6 +128,14 @@ router.get('/documents/:docId/download', async (req, res, next) => {
     if (!doc) throw new AppError('Document not found', 404);
     await assertCaseAccess(doc.caseId, req.user!);
 
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${doc.fileName}"`);
+
+    if (doc.fileData) {
+      res.send(Buffer.from(doc.fileData));
+      return;
+    }
+
     const uploadRoot = path.resolve(process.env.UPLOAD_DIR || './uploads');
     const relative = doc.filePath.replace(/^\/uploads\//, '');
     const fullPath = path.join(uploadRoot, relative);
@@ -125,9 +143,29 @@ router.get('/documents/:docId/download', async (req, res, next) => {
       throw new AppError('PDF file missing on disk', 404);
     }
 
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${doc.fileName}"`);
     fs.createReadStream(fullPath).pipe(res);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/documents/:docId', async (req, res, next) => {
+  try {
+    const docId = String(req.params.docId);
+    const doc = await prisma.generatedDocument.findUnique({ where: { id: docId } });
+    if (!doc) throw new AppError('Document not found', 404);
+    await assertCaseAccess(doc.caseId, req.user!);
+
+    await prisma.generatedDocument.delete({ where: { id: docId } });
+
+    const uploadRoot = path.resolve(process.env.UPLOAD_DIR || './uploads');
+    const relative = doc.filePath.replace(/^\/uploads\//, '');
+    const fullPath = path.join(uploadRoot, relative);
+    if (fs.existsSync(fullPath)) {
+      fs.unlinkSync(fullPath);
+    }
+
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

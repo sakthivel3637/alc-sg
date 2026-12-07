@@ -267,6 +267,7 @@ model UploadedEvidence {
   category     String   // MEDICAL_REPORT | MC | POLICE_REPORT | LTA_SEARCH | GIA_REPORT | OTHER
   fileName     String
   filePath     String
+  fileData     Bytes?
   mimeType     String
   fileSize     Int
   uploadedAt   DateTime @default(now())
@@ -280,6 +281,7 @@ model GeneratedDocument {
   version      Int                  @default(1)
   fileName     String
   filePath     String
+  fileData     Bytes?
   generatedById String
   generatedBy  User                 @relation(fields: [generatedById], references: [id])
   createdAt    DateTime             @default(now())

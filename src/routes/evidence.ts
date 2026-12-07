@@ -13,21 +13,20 @@ router.use(authenticate);
 
 const uploadRoot = path.resolve(process.env.UPLOAD_DIR || './uploads');
 
-const storage = multer.diskStorage({
-  destination: (req, _file, cb) => {
-    const caseId = String(req.params.caseId);
-    const dir = path.join(uploadRoot, 'evidence', caseId);
-    fs.mkdirSync(dir, { recursive: true });
-    cb(null, dir);
-  },
-  filename: (_req, file, cb) => {
-    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
-    cb(null, `${Date.now()}_${safeName}`);
-  },
-});
+const evidenceSelect = {
+  id: true,
+  caseId: true,
+  title: true,
+  category: true,
+  fileName: true,
+  filePath: true,
+  mimeType: true,
+  fileSize: true,
+  uploadedAt: true,
+} as const;
 
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = [
@@ -64,6 +63,7 @@ router.get('/cases/:caseId/evidence', async (req, res, next) => {
     await assertCaseAccess(caseId, req.user!);
     const evidence = await prisma.uploadedEvidence.findMany({
       where: { caseId },
+      select: evidenceSelect,
       orderBy: { uploadedAt: 'desc' },
     });
     res.json({ evidence });
@@ -84,16 +84,20 @@ router.post(
       }
 
       const meta = uploadMetaSchema.parse(req.body);
+      const safeName = req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const storedName = `${Date.now()}_${safeName}`;
       const record = await prisma.uploadedEvidence.create({
         data: {
           caseId,
           title: meta.title,
           category: meta.category,
           fileName: req.file.originalname,
-          filePath: `/uploads/evidence/${caseId}/${req.file.filename}`,
+          filePath: `/uploads/evidence/${caseId}/${storedName}`,
+          fileData: new Uint8Array(req.file.buffer),
           mimeType: req.file.mimetype,
           fileSize: req.file.size,
         },
+        select: evidenceSelect,
       });
 
       res.status(201).json({ evidence: record });
@@ -111,18 +115,24 @@ router.get('/evidence/:evidenceId/download', async (req, res, next) => {
     if (!item) throw new AppError('Evidence file not found', 404);
     await assertCaseAccess(item.caseId, req.user!);
 
-    const relative = item.filePath.replace(/^\/uploads\//, '');
-    const fullPath = path.join(uploadRoot, relative);
-    if (!fs.existsSync(fullPath)) {
-      throw new AppError('File missing on disk', 404);
-    }
-
     const asciiFallback = item.fileName.replace(/[^\x20-\x7E]|["\\]/g, '_');
     res.setHeader('Content-Type', item.mimeType || 'application/octet-stream');
     res.setHeader(
       'Content-Disposition',
       `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(item.fileName)}`
     );
+
+    if (item.fileData) {
+      res.send(Buffer.from(item.fileData));
+      return;
+    }
+
+    const relative = item.filePath.replace(/^\/uploads\//, '');
+    const fullPath = path.join(uploadRoot, relative);
+    if (!fs.existsSync(fullPath)) {
+      throw new AppError('File missing on disk', 404);
+    }
+
     fs.createReadStream(fullPath).pipe(res);
   } catch (err) {
     next(err);
